@@ -36,7 +36,7 @@ export function dayMultiplier(content: Pick<PublicData, "pricing">, date: string
 }
 
 /** Prices a request from the venue's current content. The same function runs in the browser and on the server. */
-export function buildQuote(content: PublicData, request: BookingRequest): Quote {
+export function buildQuote(content: Pick<PublicData, "spaces" | "slots" | "packages" | "addOns" | "pricing" | "settings">, request: BookingRequest): Quote {
   const lines: QuoteLine[] = [];
   const space = content.spaces.find((entry) => entry.id === request.spaceId);
   const slot = content.slots.find((entry) => entry.id === request.slotId);
@@ -64,7 +64,7 @@ export function buildQuote(content: PublicData, request: BookingRequest): Quote 
   }
 
   for (const chosen of request.addOns) {
-    const addOn = content.addOns.find((entry) => entry.id === chosen.id && entry.active);
+    const addOn = content.addOns.find((entry) => entry.id === chosen.id);
     if (!addOn || chosen.qty < 1) {
       continue;
     }

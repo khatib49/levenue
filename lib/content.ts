@@ -1,5 +1,5 @@
 import "server-only";
-import { isIsoDate } from "./dates";
+import { isIsoDate, todayInBeirut } from "./dates";
 import { AppError } from "./errors";
 import { newId } from "./ids";
 import { mutate } from "./store";
@@ -25,7 +25,10 @@ const list = (value: unknown): Raw[] => (Array.isArray(value) ? value.filter((en
 const id = (value: unknown): string => str(value, 60).replace(/[^\w-]/g, "") || newId().slice(0, 8);
 const url = (value: unknown): string => {
   const raw = str(value, 1000);
-  return raw === "" || raw.startsWith("/") || /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  if (raw === "" || /^https?:\/\//i.test(raw) || /^\/(?![\/\\])/.test(raw)) {
+    return raw;
+  }
+  return `https://${raw.replace(/^[\/\\]+/, "")}`;
 };
 const monthDay = (value: unknown, fallback: string): string => (/^\d{2}-\d{2}$/.test(str(value)) ? str(value) : fallback);
 const time = (value: unknown, fallback: string): string => (/^\d{2}:\d{2}$/.test(str(value)) ? str(value) : fallback);
@@ -181,6 +184,21 @@ export async function saveSection(section: string, value: unknown): Promise<Data
       const ids = new Set(cleaned.map((entry) => entry.id));
       if (ids.size !== cleaned.length) {
         throw new AppError("Two items share the same id");
+      }
+      if (key === "spaces" || key === "slots") {
+        // Bookings point at spaces and time slots by id: removing or hiding one in use would free its dates.
+        const field = key === "spaces" ? "spaceId" : "slotId";
+        const offered = new Set(cleaned.filter((entry) => (entry as { active: boolean }).active).map((entry) => entry.id));
+        const today = todayInBeirut();
+        const inUse = data.bookings.find(
+          (booking) => booking.date >= today && (booking.status === "confirmed" || booking.status === "pending") && !offered.has(booking[field]),
+        );
+        if (inUse) {
+          throw new AppError(
+            `"${inUse[field]}" has upcoming bookings (e.g. ${inUse.ref} on ${inUse.date}). Keep it offered, or move those bookings first.`,
+            409,
+          );
+        }
       }
       (data as Record<string, unknown>)[key] = cleaned;
     }

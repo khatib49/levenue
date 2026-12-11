@@ -68,7 +68,7 @@ export function SiteFooter({ settings }: { settings: Settings }) {
       </div>
       <div className="border-t border-white/10">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-5 py-6 text-xs text-white/40 sm:px-8">
-          <span>
+          <span suppressHydrationWarning>
             © {new Date().getFullYear()} {settings.venueName}. {t("rights")}
           </span>
           <Link href="/admin" className="hover:text-white/70">

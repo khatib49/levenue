@@ -10,8 +10,12 @@ export async function GET() {
   const data = await readData();
   const name = <T extends { id: string; name: { en: string } }>(items: T[], id: string) => items.find((entry) => entry.id === id)?.name.en ?? id;
   const cell = (value: unknown) => {
-    const textValue = String(value ?? "");
-    return /[",\n]/.test(textValue) ? `"${textValue.replace(/"/g, '""')}"` : textValue;
+    let textValue = String(value ?? "");
+    // Text typed by the public must never run as a spreadsheet formula.
+    if (typeof value === "string" && /^[=+\-@\t\r]/.test(textValue)) {
+      textValue = `'${textValue}`;
+    }
+    return /[",\n\r]/.test(textValue) ? `"${textValue.replace(/"/g, '""')}"` : textValue;
   };
   const header = ["Ref", "Status", "Event date", "Time", "Event", "Space", "Guests", "Package", "Name", "Partner", "Phone", "Email", "Total", "Paid", "Balance", "Source", "Created", "Customer notes", "Team notes"];
   const rows = [...data.bookings]

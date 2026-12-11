@@ -29,13 +29,20 @@ export function AvailabilityCalendar({
   const key = `${month}|${spaceId}`;
   const loading = loaded?.key !== key;
   const [lastGood, setLastGood] = useState<MonthState | null>(null);
-  const state = loaded?.key === key ? loaded.result : lastGood;
+  const shown = loaded?.key === key ? loaded.result : lastGood;
+  const state = shown;
 
   useEffect(() => {
     let cancelled = false;
     fetch(`/api/availability?month=${month}&space=${encodeURIComponent(spaceId)}`)
-      .then((response) => response.json())
-      .then((result: MonthState) => {
+      .then(async (response) => {
+        const result = (await response.json()) as MonthState;
+        if (!response.ok || !Array.isArray(result.days)) {
+          throw new Error("Availability could not be loaded");
+        }
+        return result;
+      })
+      .then((result) => {
         if (!cancelled) {
           setLoaded({ key: `${month}|${spaceId}`, result });
           setLastGood(result);
@@ -48,8 +55,8 @@ export function AvailabilityCalendar({
   }, [month, spaceId]);
 
   useEffect(() => {
-    onDays?.(state?.days.find((day) => day.date === value));
-  }, [state, value, onDays]);
+    onDays?.(loading ? undefined : state?.days.find((day) => day.date === value));
+  }, [state, value, onDays, loading]);
 
   const firstMonth = (state?.window.first ?? new Date().toISOString()).slice(0, 7);
   const lastMonth = state?.window.lastMonth ?? addMonths(firstMonth, 24);
@@ -60,7 +67,7 @@ export function AvailabilityCalendar({
     new Date(`${month}-01T00:00:00Z`),
   );
   const dayNames = Array.from({ length: 7 }, (_, index) =>
-    new Intl.DateTimeFormat(locale === "ar" ? "ar-LB" : "en-GB", { weekday: "narrow", timeZone: "UTC" }).format(new Date(Date.UTC(2024, 0, 7 + index))),
+    new Intl.DateTimeFormat(locale === "ar" ? "ar-LB-u-nu-latn" : "en-GB", { weekday: "narrow", timeZone: "UTC" }).format(new Date(Date.UTC(2024, 0, 7 + index))),
   );
 
   return (
@@ -102,7 +109,7 @@ export function AvailabilityCalendar({
           const day = state?.days.find((entry) => entry.date === date);
           const taken = slots.filter((slot) => day?.slots[slot.id]).length;
           const full = slots.length > 0 && taken === slots.length;
-          const disabled = !day || day.closed || full;
+          const disabled = loading || !day || day.closed || full;
           const selected = value === date;
           const { multiplier } = dayMultiplier(content, date);
           return (

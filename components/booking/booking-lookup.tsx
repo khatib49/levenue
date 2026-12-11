@@ -27,9 +27,9 @@ export function BookingLookup({ notFound = false }: { notFound?: boolean }) {
           value={ref}
           onChange={(event) => setRef(event.target.value)}
           placeholder={t("refPlaceholder")}
-          className="flex-1 bg-transparent px-5 text-lg uppercase tracking-wider outline-none"
+          className="min-w-0 flex-1 bg-transparent px-4 text-lg uppercase tracking-wider outline-none"
         />
-        <button type="submit" className="tracking-caps flex items-center gap-2 rounded-full bg-ink px-6 py-3.5 text-[11px] font-semibold uppercase text-paper">
+        <button type="submit" className="tracking-caps flex shrink-0 items-center gap-2 rounded-full bg-ink px-5 py-3.5 text-[11px] font-semibold uppercase text-paper">
           <Search className="size-4" />
           {t("find")}
         </button>

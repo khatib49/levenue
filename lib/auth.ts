@@ -10,6 +10,8 @@ import { AppError } from "./errors";
 export const SESSION_COOKIE = "lv_admin";
 const SESSION_HOURS = 24 * 7;
 const MAX_ATTEMPTS = 8;
+/** Wrong passwords from all addresses together, so changing address does not help guessing. */
+const MAX_ATTEMPTS_ALL = 40;
 
 const globalAuth = globalThis as unknown as {
   __levenueAuth?: { secret: string; password: string; attempts: Map<string, { count: number; until: number }> };
@@ -51,13 +53,22 @@ function isValidToken(token: string | undefined): boolean {
 /** Checks the password and returns the cookie value, or throws after too many wrong tries. */
 export function signIn(password: string, clientKey: string): { token: string; maxAge: number } {
   const state = authState();
+  const now = Date.now();
+  for (const [key, entry] of state.attempts) {
+    if (entry.until <= now) {
+      state.attempts.delete(key);
+    }
+  }
   const attempt = state.attempts.get(clientKey);
-  if (attempt && attempt.count >= MAX_ATTEMPTS && attempt.until > Date.now()) {
+  const everyone = state.attempts.get("*");
+  if ((attempt && attempt.count >= MAX_ATTEMPTS) || (everyone && everyone.count >= MAX_ATTEMPTS_ALL)) {
     throw new AppError("Too many attempts. Try again in 15 minutes.", 429);
   }
   if (!sameText(password, state.password)) {
-    const count = attempt && attempt.until > Date.now() ? attempt.count + 1 : 1;
-    state.attempts.set(clientKey, { count, until: Date.now() + 15 * 60_000 });
+    for (const key of [clientKey, "*"]) {
+      const entry = state.attempts.get(key);
+      state.attempts.set(key, { count: (entry?.count ?? 0) + 1, until: now + 15 * 60_000 });
+    }
     throw new AppError("Wrong password", 401);
   }
   state.attempts.delete(clientKey);

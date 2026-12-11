@@ -148,8 +148,8 @@ export function BookingWizard({ content, initial }: { content: PublicData; initi
   }
 
   return (
-    <div className="grid gap-10 lg:grid-cols-[1fr_360px]">
-      <div>
+    <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="min-w-0">
         <ol className="no-scrollbar mb-10 flex gap-2 overflow-x-auto">
           {STEPS.map((key, index) => (
             <li key={key} className="shrink-0">
@@ -447,7 +447,7 @@ export function BookingWizard({ content, initial }: { content: PublicData; initi
                   <span className="mb-2 block text-sm text-stone">{t("notes")}</span>
                   <textarea rows={4} className={inputClass} value={customer.notes} onChange={(event) => setCustomer({ ...customer, notes: event.target.value })} />
                 </label>
-                <label className="block sm:col-span-2">
+                <div className="block sm:col-span-2" role="group" aria-label={t("heardFrom")}>
                   <span className="mb-2 block text-sm text-stone">{t("heardFrom")}</span>
                   <div className="flex flex-wrap gap-2">
                     {["Instagram", "TikTok", "Google", locale === "ar" ? "صديق" : "Friend", locale === "ar" ? "حضرت مناسبة هنا" : "Attended an event"].map((source) => (
@@ -461,7 +461,7 @@ export function BookingWizard({ content, initial }: { content: PublicData; initi
                       </button>
                     ))}
                   </div>
-                </label>
+                </div>
               </div>
               {p(settings.policies) ? (
                 <div className="mt-8 rounded-[1.25rem] bg-ivory p-6 text-sm text-graphite/85">

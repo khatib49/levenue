@@ -5,7 +5,10 @@ export function buildIcs(event: { uid: string; date: string; start: string; end:
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
   const at = (date: string, time: string) => `${date.replace(/-/g, "")}T${time.replace(":", "")}00`;
   const endDate = event.end <= event.start ? addDays(event.date, 1) : event.date;
-  const escape = (value: string) => value.replace(/[\;,]/g, (match) => `\\${match}`).replace(/\n/g, "\\n");
+  const escape = (value: string) =>
+    value
+      .replace(/[\\;,]/g, (match) => `\\${match}`)
+      .replace(/\r?\n|\r/g, "\\n");
   return [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",

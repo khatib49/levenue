@@ -16,6 +16,7 @@ type Backend = {
   getMedia(id: string): Promise<Media | null>;
   putMedia(media: Media): Promise<void>;
   deleteMedia(id: string): Promise<void>;
+  close?(): Promise<void>;
 };
 
 function postgresBackend(url: string): Backend {
@@ -24,6 +25,8 @@ function postgresBackend(url: string): Backend {
     ssl: /localhost|127\.0\.0\.1/.test(url) ? undefined : { rejectUnauthorized: false },
     max: 4,
   });
+  // An idle connection that drops (database restart, maintenance) must not crash the server.
+  pool.on("error", (error) => console.error("[levenue] database connection error", error));
   let ready: Promise<unknown> | null = null;
   const init = () =>
     (ready ??= pool.query(
@@ -56,6 +59,9 @@ function postgresBackend(url: string): Backend {
     async deleteMedia(id) {
       await init();
       await pool.query("delete from levenue_media where id = $1", [id]);
+    },
+    async close() {
+      await pool.end();
     },
   };
 }
@@ -127,8 +133,10 @@ function state() {
       await backend.save(seed);
       return seed;
     });
-    data.catch(() => {
+    data.catch((error) => {
+      console.error("[levenue] could not load data", error);
       globalStore.__levenue = undefined;
+      backend.close?.().catch(() => undefined);
     });
     globalStore.__levenue = { backend, data, queue: Promise.resolve() };
   }

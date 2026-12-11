@@ -118,19 +118,34 @@ function BookingDrawer({ data, booking, onClose, onSaved }: { data: Data; bookin
   const [payment, setPayment] = useState({ amount: "", method: "cash" as PaymentMethod, date: todayInBeirut(), note: "" });
   const { total, paid, balance, balanceDue } = figures(data, booking);
 
-  async function run(work: () => Promise<Booking | void>) {
+  /** Runs a change and reports whether it worked. */
+  async function run(work: () => Promise<Booking | void>): Promise<boolean> {
     setBusy(true);
     setError("");
     try {
       const result = await work();
       onSaved(result ?? undefined);
+      return true;
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Failed");
+      return false;
     } finally {
       setBusy(false);
     }
   }
-  const patch = (body: unknown) => run(() => api<Booking>(`/api/admin/bookings/${booking.id}`, "PATCH", body));
+  /** Saves a change; when another request is on hold for the same date, asks before going ahead. */
+  const patch = (body: Record<string, unknown>) =>
+    run(async () => {
+      try {
+        return await api<Booking>(`/api/admin/bookings/${booking.id}`, "PATCH", body);
+      } catch (caught) {
+        const message = caught instanceof Error ? caught.message : "";
+        if (message.startsWith("ON_HOLD: ") && confirm(message.slice(9))) {
+          return api<Booking>(`/api/admin/bookings/${booking.id}`, "PATCH", { ...body, force: true });
+        }
+        throw new Error(message.replace(/^ON_HOLD: /, ""));
+      }
+    });
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/40" onClick={onClose}>
@@ -292,8 +307,9 @@ function BookingDrawer({ data, booking, onClose, onSaved }: { data: Data; bookin
                   className="mt-3"
                   disabled={busy}
                   onClick={async () => {
-                    await patch({ request });
-                    setEditing(false);
+                    if (await patch({ request })) {
+                      setEditing(false);
+                    }
                   }}
                 >
                   Save details

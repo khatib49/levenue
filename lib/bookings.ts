@@ -62,9 +62,14 @@ function readRequest(body: Record<string, unknown>): BookingRequest {
     spaceId: text(body.spaceId, 60),
     guests: Math.round(Number(body.guests)),
     packageId: text(body.packageId, 60),
-    addOns: addOns
-      .map((entry: { id?: unknown; qty?: unknown }) => ({ id: text(entry?.id, 60), qty: Math.min(20, Math.max(0, Math.round(Number(entry?.qty) || 0))) }))
-      .filter((entry) => entry.id && entry.qty > 0),
+    addOns: [
+      ...new Map(
+        addOns
+          .map((entry: { id?: unknown; qty?: unknown }) => ({ id: text(entry?.id, 60), qty: Math.min(20, Math.max(0, Math.round(Number(entry?.qty) || 0))) }))
+          .filter((entry) => entry.id && entry.qty > 0)
+          .map((entry) => [entry.id, entry] as const),
+      ).values(),
+    ],
   };
 }
 
@@ -88,36 +93,48 @@ function readCustomer(body: Record<string, unknown>): Customer {
   };
 }
 
-/** Checks a request against the venue's content; online requests also have to respect the booking window. */
-function validateRequest(data: Data, request: BookingRequest, online: boolean): void {
+/**
+ * Checks a request against the venue's content and returns it with unknown extras removed. Online requests also have to
+ * respect the booking window and the space's guest range. When a booking is edited, only the values that changed must
+ * still be offered, so a booking whose package was retired can still be edited.
+ */
+function validateRequest(data: Data, request: BookingRequest, online: boolean, previous?: BookingRequest): BookingRequest {
+  const offered = <T extends { id: string; active: boolean }>(items: T[], id: string, before: string | undefined) =>
+    items.find((entry) => entry.id === id && (entry.active || id === before));
   if (!isIsoDate(request.date)) {
     throw new AppError("Please choose a date");
   }
-  if (!data.eventTypes.some((entry) => entry.id === request.eventTypeId && entry.active)) {
+  if (!offered(data.eventTypes, request.eventTypeId, previous?.eventTypeId)) {
     throw new AppError("Please choose the type of event");
   }
-  if (!data.slots.some((entry) => entry.id === request.slotId && entry.active)) {
+  if (!offered(data.slots, request.slotId, previous?.slotId)) {
     throw new AppError("Please choose a time");
   }
-  const space = data.spaces.find((entry) => entry.id === request.spaceId && entry.active);
+  const space = offered(data.spaces, request.spaceId, previous?.spaceId);
   if (!space) {
     throw new AppError("Please choose a space");
   }
-  if (!Number.isFinite(request.guests) || request.guests < 1 || request.guests > 5000) {
+  if (!Number.isFinite(request.guests) || request.guests < 1 || request.guests > 10000) {
     throw new AppError("Please enter the number of guests");
   }
-  if (request.packageId && !data.packages.some((entry) => entry.id === request.packageId && entry.active)) {
+  if (request.packageId && !offered(data.packages, request.packageId, previous?.packageId)) {
     throw new AppError("That package is no longer offered");
   }
+  const previousAddOns = new Set(previous?.addOns.map((entry) => entry.id));
+  const addOns = request.addOns.filter((entry) => data.addOns.some((addOn) => addOn.id === entry.id && (addOn.active || previousAddOns.has(entry.id))));
   if (online) {
     if (request.guests > space.maxGuests) {
       throw new AppError(`${space.name.en} holds up to ${space.maxGuests} guests`);
+    }
+    if (request.guests < space.minGuests) {
+      throw new AppError(`${space.name.en} is for at least ${space.minGuests} guests`);
     }
     const { first, lastMonth } = bookingWindow(data);
     if (request.date < first || request.date.slice(0, 7) > lastMonth) {
       throw new AppError("That date cannot be booked online; please contact us");
     }
   }
+  return { ...request, addOns };
 }
 
 export async function createBooking(body: Record<string, unknown>, source: "online" | "admin"): Promise<Booking> {
@@ -128,7 +145,7 @@ export async function createBooking(body: Record<string, unknown>, source: "onli
     if (source === "online" && !data.settings.bookingOpen) {
       throw new AppError("Online booking is paused; please contact us on WhatsApp", 409);
     }
-    validateRequest(data, request, source === "online");
+    const cleaned = validateRequest(data, request, source === "online");
     const conflict = slotConflict(data, request.date, request.slotId, request.spaceId);
     if (conflict && !(force && conflict !== "booked")) {
       throw new AppError(
@@ -139,7 +156,7 @@ export async function createBooking(body: Record<string, unknown>, source: "onli
     const now = new Date().toISOString();
     const status = source === "admin" && body.status === "confirmed" ? "confirmed" : "pending";
     const booking: Booking = {
-      ...request,
+      ...cleaned,
       id: newId(),
       ref: newRef("LV"),
       createdAt: now,
@@ -147,7 +164,7 @@ export async function createBooking(body: Record<string, unknown>, source: "onli
       status,
       source,
       customer,
-      quote: buildQuote(publicContent(data), request),
+      quote: buildQuote(data, cleaned),
       agreedTotal: null,
       payments: [],
       adminNotes: source === "admin" ? text(body.adminNotes, 4000) : "",
@@ -166,26 +183,72 @@ function findBooking(data: Data, id: string): Booking {
   return booking;
 }
 
-/** Team changes to a booking: status, details, agreed price and notes. */
+const PRICE_FIELDS = ["date", "slotId", "spaceId", "guests", "packageId", "addOns"] as const;
+
+/** Statuses in which a booking takes its date and time. */
+const TAKES_SLOT: BookingStatus[] = ["confirmed", "completed"];
+
+/**
+ * Team changes to a booking: status, details, agreed price and notes. When the result takes a date and time (confirmed
+ * or completed) the slot must be free of other confirmed bookings and blocks; a newer request still on hold there is
+ * reported first, and the team can go ahead by sending `force: true`.
+ */
 export async function updateBooking(id: string, body: Record<string, unknown>): Promise<Booking> {
   return mutate((data) => {
     const booking = findBooking(data, id);
     const now = new Date().toISOString();
     const notes: string[] = [];
+    const before = { status: booking.status, date: booking.date, slotId: booking.slotId, spaceId: booking.spaceId };
 
     if (body.request && typeof body.request === "object") {
-      const request = readRequest({ ...booking, ...(body.request as Record<string, unknown>) });
-      validateRequest(data, request, false);
-      const moved = request.date !== booking.date || request.slotId !== booking.slotId || request.spaceId !== booking.spaceId;
-      if (moved && (booking.status === "confirmed" || booking.status === "pending")) {
-        const conflict = slotConflict(data, request.date, request.slotId, request.spaceId, { ignoreBookingId: booking.id });
-        if (conflict === "booked" || conflict === "blocked") {
-          throw new AppError("The new date and time are not free", 409);
+      const previous: BookingRequest = { ...booking };
+      const request = validateRequest(data, readRequest({ ...booking, ...(body.request as Record<string, unknown>) }), false, previous);
+      const priceChanged = PRICE_FIELDS.some((field) => JSON.stringify(request[field]) !== JSON.stringify(previous[field]));
+      Object.assign(booking, request);
+      if (priceChanged) {
+        const oldTotal = booking.quote.total;
+        booking.quote = buildQuote(data, request);
+        notes.push(`Details updated; quote ${oldTotal} → ${booking.quote.total}`);
+      } else {
+        notes.push("Details updated");
+      }
+    }
+
+    if (typeof body.status === "string" && body.status !== booking.status) {
+      const status = body.status as BookingStatus;
+      if (!BOOKING_STATUSES.includes(status)) {
+        throw new AppError("Unknown status");
+      }
+      notes.push(`Status: ${booking.status} → ${status}`);
+      booking.status = status;
+    }
+
+    const moved = booking.date !== before.date || booking.slotId !== before.slotId || booking.spaceId !== before.spaceId;
+    const takesSlotNow = TAKES_SLOT.includes(booking.status) && (!TAKES_SLOT.includes(before.status) || moved);
+    if (takesSlotNow || (booking.status === "pending" && moved)) {
+      const conflict = slotConflict(data, booking.date, booking.slotId, booking.spaceId, { ignoreBookingId: booking.id, now: takesSlotNow ? 0 : undefined });
+      if (conflict === "booked" || conflict === "blocked") {
+        throw new AppError(
+          conflict === "blocked" ? "That date and time are blocked in the calendar" : "Another confirmed booking already takes this date and time",
+          409,
+        );
+      }
+      if (takesSlotNow && conflict === "held" && body.force !== true) {
+        const others = data.bookings
+          .filter((entry) => entry.id !== booking.id && entry.status === "pending" && entry.date === booking.date && entry.slotId === booking.slotId)
+          .filter((entry) => data.settings.exclusiveVenue || entry.spaceId === booking.spaceId)
+          .map((entry) => `${entry.customer.name} (${entry.ref})`);
+        throw new AppError(`ON_HOLD: Another request is waiting for this date and time: ${others.join(", ")}. Confirm this booking anyway?`, 409);
+      }
+      if (takesSlotNow) {
+        for (const other of data.bookings) {
+          const sameSlot = other.id !== booking.id && other.status === "pending" && other.date === booking.date && other.slotId === booking.slotId;
+          if (sameSlot && (data.settings.exclusiveVenue || other.spaceId === booking.spaceId)) {
+            other.history.push({ at: now, text: `The date was given to ${booking.ref}; offer another date` });
+            other.updatedAt = now;
+          }
         }
       }
-      Object.assign(booking, request);
-      booking.quote = buildQuote(publicContent(data), request);
-      notes.push("Details updated");
     }
 
     if (body.customer && typeof body.customer === "object") {
@@ -201,21 +264,6 @@ export async function updateBooking(id: string, body: Record<string, unknown>): 
 
     if (typeof body.adminNotes === "string") {
       booking.adminNotes = text(body.adminNotes, 4000);
-    }
-
-    if (typeof body.status === "string" && body.status !== booking.status) {
-      const status = body.status as BookingStatus;
-      if (!BOOKING_STATUSES.includes(status)) {
-        throw new AppError("Unknown status");
-      }
-      if (status === "confirmed") {
-        const conflict = slotConflict(data, booking.date, booking.slotId, booking.spaceId, { ignoreBookingId: booking.id, now: 0 });
-        if (conflict === "booked" || conflict === "blocked") {
-          throw new AppError("Another confirmed booking or a block already takes this date and time", 409);
-        }
-      }
-      notes.push(`Status: ${booking.status} → ${status}`);
-      booking.status = status;
     }
 
     if (notes.length > 0) {
@@ -266,8 +314,13 @@ export async function deleteBooking(id: string): Promise<void> {
   });
 }
 
-/** What a customer sees on their booking page: no team notes or history. */
-export type CustomerBookingView = Omit<Booking, "adminNotes" | "history" | "id"> & {
+/** What a customer sees on their booking page: only what concerns them, no team notes, history or payment notes. */
+export type CustomerBookingView = BookingRequest & {
+  ref: string;
+  status: BookingStatus;
+  customer: Pick<Customer, "name" | "partnerName">;
+  quote: Pick<Booking["quote"], "deposit">;
+  payments: Omit<Payment, "note">[];
   total: number;
   paid: number;
   balance: number;
@@ -275,14 +328,21 @@ export type CustomerBookingView = Omit<Booking, "adminNotes" | "history" | "id">
 };
 
 export function customerView(data: Data, booking: Booking): CustomerBookingView {
-  const { adminNotes: _notes, history: _history, id: _id, ...rest } = booking;
-  void _notes;
-  void _history;
-  void _id;
   const total = bookingTotal(booking);
   const paid = amountPaid(booking);
   return {
-    ...rest,
+    eventTypeId: booking.eventTypeId,
+    date: booking.date,
+    slotId: booking.slotId,
+    spaceId: booking.spaceId,
+    guests: booking.guests,
+    packageId: booking.packageId,
+    addOns: booking.addOns,
+    ref: booking.ref,
+    status: booking.status,
+    customer: { name: booking.customer.name, partnerName: booking.customer.partnerName },
+    quote: { deposit: roundMoney((total * data.settings.depositPercent) / 100) },
+    payments: booking.payments.map(({ id, amount, method, date }) => ({ id, amount, method, date })),
     total,
     paid,
     balance: roundMoney(total - paid),
