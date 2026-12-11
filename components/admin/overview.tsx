@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { AlertCircle, CalendarCheck, Hourglass, TrendingUp, Wallet } from "lucide-react";
-import { addDays, todayInBeirut } from "@/lib/dates";
+import { addDays, addMonths, todayInBeirut } from "@/lib/dates";
 import type { Data } from "@/lib/types";
 import { figures, money, nameOf, shortDate } from "./helpers";
 import { Card, StatusBadge } from "./ui";
@@ -10,12 +10,10 @@ import { Card, StatusBadge } from "./ui";
 export function Overview({ data, openBooking, goTo }: { data: Data; openBooking: (id: string) => void; goTo: (tab: string) => void }) {
   const [now] = useState(() => Date.now());
   const today = todayInBeirut();
-  const year = today.slice(0, 4);
   const live = data.bookings.filter((booking) => booking.status === "confirmed" || booking.status === "completed");
   const pending = data.bookings.filter((booking) => booking.status === "pending").sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const upcoming = data.bookings.filter((booking) => booking.status === "confirmed" && booking.date >= today).sort((a, b) => a.date.localeCompare(b.date));
-  const yearBookings = live.filter((booking) => booking.date.startsWith(year));
-  const booked = yearBookings.reduce((sum, booking) => sum + figures(data, booking).total, 0);
+  const booked = upcoming.reduce((sum, booking) => sum + figures(data, booking).total, 0);
   const collected = data.bookings.reduce((sum, booking) => sum + figures(data, booking).paid, 0);
   const outstanding = upcoming.reduce((sum, booking) => sum + Math.max(0, figures(data, booking).balance), 0);
   const dueSoon = upcoming
@@ -31,15 +29,15 @@ export function Overview({ data, openBooking, goTo }: { data: Data; openBooking:
     sources.set(key, (sources.get(key) ?? 0) + 1);
   }
   const months = Array.from({ length: 12 }, (_, index) => {
-    const month = `${year}-${String(index + 1).padStart(2, "0")}`;
-    return { month, count: yearBookings.filter((booking) => booking.date.startsWith(month)).length };
+    const month = addMonths(today.slice(0, 7), index);
+    return { month, count: live.filter((booking) => booking.date.startsWith(month)).length };
   });
   const maxMonth = Math.max(1, ...months.map((entry) => entry.count));
 
   const tiles = [
     { label: "New requests", value: String(pending.length), Icon: AlertCircle, tone: pending.length ? "text-warn" : "", onClick: () => goTo("bookings") },
     { label: "Events in the next 30 days", value: String(next30), Icon: CalendarCheck, tone: "" },
-    { label: `Booked in ${year}`, value: money(data, booked), Icon: TrendingUp, tone: "" },
+    { label: "Booked, upcoming events", value: money(data, booked), Icon: TrendingUp, tone: "" },
     { label: "Collected", value: money(data, collected), Icon: Wallet, tone: "text-success" },
     { label: "Still to collect", value: money(data, outstanding), Icon: Hourglass, tone: outstanding ? "text-warn" : "" },
   ];
@@ -140,7 +138,7 @@ export function Overview({ data, openBooking, goTo }: { data: Data; openBooking:
           </ul>
         </Card>
 
-        <Card title={`Events per month · ${year}`}>
+        <Card title="Confirmed events · next 12 months">
           <div className="flex h-40 items-end gap-1.5">
             {months.map((entry) => (
               <div key={entry.month} className="flex flex-1 flex-col items-center gap-1">
