@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+/* Black and white, like the Le Venue logo: a high-contrast serif wordmark over spaced small capitals. */
+@theme {
+  --color-paper: #ffffff;
+  --color-ivory: #f7f5f1;
+  --color-mist: #efece7;
+  --color-line: #e4dfd8;
+  --color-stone: #8b857d;
+  --color-graphite: #3a3836;
+  --color-ink: #0d0d0d;
+  --color-night: #111111;
+  --color-champagne: #b49a72;
+  --color-success: #2f6b4f;
+  --color-warn: #9a6a1c;
+  --color-danger: #a23b32;
+  --font-sans: var(--font-montserrat), var(--font-arabic-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: var(--font-playfair), var(--font-arabic-display), Georgia, serif;
+  --animate-rise: rise 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  --animate-fade: fade 1.2s ease both;
+  --animate-drift: drift 18s ease-in-out infinite alternate;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes drift {
+  from {
+    transform: translate3d(-4%, -3%, 0) scale(1);
+  }
+  to {
+    transform: translate3d(5%, 4%, 0) scale(1.15);
+  }
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+html,
+body {
+  background: var(--color-paper);
+  color: var(--color-ink);
+}
+
+/* Arabic reads better without the wide tracking used for Latin capitals. */
+[dir="rtl"] .tracking-caps {
+  letter-spacing: 0;
+}
+.tracking-caps {
+  letter-spacing: 0.28em;
+}
+
+.hairline {
+  background: linear-gradient(90deg, transparent, currentColor, transparent);
+  height: 1px;
+  opacity: 0.35;
+}
+
+.reveal {
+  animation: var(--animate-rise);
+}
+
+::selection {
+  background: var(--color-ink);
+  color: var(--color-paper);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

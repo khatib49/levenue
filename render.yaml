@@ -1,0 +1,33 @@
+# Render Blueprint: the Le Venue site and its Postgres database.
+# Bookings, content and uploaded photos live in the database, so nothing is lost when the server restarts.
+services:
+  - type: web
+    name: levenue
+    runtime: node
+    plan: starter
+    branch: main
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NEXT_TELEMETRY_DISABLED
+        value: "1"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: levenue-db
+          property: connectionString
+      # Signs the team sign-in cookie; Render generates one.
+      - key: SESSION_SECRET
+        generateValue: true
+      # Typed in the Render dashboard: the team's password for /admin.
+      - key: ADMIN_PASSWORD
+        sync: false
+      # Optional: the public address, e.g. https://levenue.com, for link previews.
+      - key: NEXT_PUBLIC_SITE_URL
+        sync: false
+
+databases:
+  - name: levenue-db
+    plan: basic-256mb
